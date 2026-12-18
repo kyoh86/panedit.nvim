@@ -27,7 +27,8 @@ local state = {
   active = false,
   selected_path = {},
   floats = {},
-  keymaps = {},
+  buffer = nil,
+  focus = nil,
   drawing = false,
   draw_pending = false,
 }
@@ -61,8 +62,6 @@ local function draw()
   end
   state.drawing = true
   view.ensure_highlights()
-  view.close_floats(state)
-
   local layout = window.get_tree()
   local node = tree.node_at(layout, state.selected_path)
   view.open_selection(state, node)
@@ -78,7 +77,9 @@ local function schedule_draw()
   state.draw_pending = true
   vim.schedule(function()
     state.draw_pending = false
-    draw()
+    if vim.api.nvim_get_current_buf() == state.buffer then
+      draw()
+    end
   end)
 end
 
@@ -89,22 +90,21 @@ local actions = Actions.new({
   notify = notify,
 })
 
-local function clear_mode_maps()
-  for _, map in ipairs(state.keymaps) do
-    local opts = {}
-    if map.buf and map.buf ~= 0 then
-      opts.buffer = map.buf
-    end
-    pcall(vim.keymap.del, map.mode, map.lhs, opts)
+local function leave(restore_focus)
+  state.active = false
+  if restore_focus and vim.api.nvim_win_is_valid(state.focus) then
+    vim.api.nvim_set_current_win(state.focus)
   end
-  state.keymaps = {}
+  view.close_floats(state)
+  if vim.api.nvim_buf_is_valid(state.buffer) then
+    vim.api.nvim_buf_delete(state.buffer, { force = true })
+  end
+  state.buffer, state.focus = nil, nil
+  vim.api.nvim_echo({ { "panedit: leave", "ModeMsg" } }, false, {})
 end
 
-local function leave()
-  state.active = false
-  clear_mode_maps()
-  view.close_floats(state)
-  vim.api.nvim_echo({ { "panedit: leave", "ModeMsg" } }, false, {})
+local function quit()
+  leave(true)
 end
 
 local mode_maps = {
@@ -150,34 +150,37 @@ local mode_maps = {
       actions.split_selected("s")
     end,
   },
-  { "<Esc>", leave },
-  { "q", leave },
-  { "<C-c>", leave },
+  { "<Esc>", quit },
+  { "q", quit },
+  { "<C-c>", quit },
 }
 
-local function set_mode_maps(buf)
-  state.keymaps = {}
+local function enter()
+  if state.active then
+    return
+  end
+  state.focus = vim.api.nvim_get_current_win()
+  state.selected_path = tree.path_of_win(window.get_tree(), state.focus)
+  state.buffer = vim.api.nvim_create_buf(false, true)
+  vim.bo[state.buffer].modifiable = false
   for _, item in ipairs(mode_maps) do
-    local lhs = item[1]
-    local rhs = item[2]
-    local opts = {
-      buffer = buf,
+    vim.keymap.set("n", item[1], item[2], {
+      buffer = state.buffer,
       nowait = true,
       silent = true,
-      desc = "panedit " .. lhs,
-    }
-    if buf == 0 then
-      opts.buffer = nil
-    end
-    local map_id = vim.keymap.set("n", lhs, rhs, opts)
-    table.insert(state.keymaps, { mode = "n", lhs = lhs, rhs = rhs, id = map_id, buf = buf })
+      desc = "panedit " .. item[1],
+    })
   end
-end
-
-local function enter()
+  -- Structural edits can briefly focus a real pane before draw() refocuses the overlay.
+  vim.api.nvim_create_autocmd("BufLeave", {
+    buffer = state.buffer,
+    callback = vim.schedule_wrap(function(ev)
+      if state.buffer == ev.buf and vim.api.nvim_get_current_buf() ~= ev.buf then
+        leave(false)
+      end
+    end),
+  })
   state.active = true
-  state.selected_path = tree.path_of_win(window.get_tree(), vim.api.nvim_get_current_win())
-  set_mode_maps(0)
   draw()
 end
 

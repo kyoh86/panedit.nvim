@@ -24,7 +24,10 @@ Neovim pane layout editor - inspired by paredit for window layouts.
 
 ### Editor Mode
 
-Enter editor mode with `<C-w><C-w>` (configurable).
+Enter editor mode with `<C-w><C-w>` (configurable). The selected pane is covered
+by a focused, translucent window that receives the editor keys. Press `u` to
+select the parent split, then press `[` or `]` repeatedly to move its divider.
+Leaving editor mode returns focus to the selected pane.
 
 **Keybindings:**
 

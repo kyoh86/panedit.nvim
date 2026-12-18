@@ -2,9 +2,9 @@ local tree = require("panedit.tree")
 
 local M = {}
 
----@param state {floats: integer[]}
+---@param state {floats: table<integer, integer>}
 function M.close_floats(state)
-  for _, win in ipairs(state.floats) do
+  for _, win in pairs(state.floats) do
     if vim.api.nvim_win_is_valid(win) then
       pcall(vim.api.nvim_win_close, win, true)
     end
@@ -66,66 +66,59 @@ function M.node_rect(node)
   return rect
 end
 
-local function open_fill(state, rect, hl)
-  if not rect then
-    return nil
-  end
-  local row = math.max(0, rect.row)
-  local col = math.max(0, rect.col)
-  local width = math.max(1, rect.width)
-  local height = math.max(1, rect.height)
-
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].bufhidden = "wipe"
-  vim.api.nvim_buf_set_lines(
-    buf,
-    0,
-    -1,
-    false,
-    vim.tbl_map(function()
-      return string.rep(" ", width)
-    end, vim.fn.range(1, height))
-  )
-  vim.bo[buf].modifiable = false
-
-  local win = vim.api.nvim_open_win(buf, false, {
+local function show_pane(state, pane, hl)
+  local rect = assert(win_rect(pane))
+  local cfg = {
     relative = "editor",
-    row = row,
-    col = col,
-    width = width,
-    height = height,
-    style = "minimal",
-    focusable = false,
+    row = rect.row,
+    col = rect.col,
+    width = rect.width,
+    height = rect.height,
+    focusable = pane == state.focus,
     zindex = 190,
-    noautocmd = true,
-  })
-  vim.wo[win].winhighlight = "Normal:" .. hl
-  vim.wo[win].winblend = 50
-  table.insert(state.floats, win)
-  return win
-end
-
----@param state {floats: integer[]}
----@param node panedit.LiveNode
----@param hl string
-local function open_node_fills(state, node, hl)
-  for _, item in ipairs(tree.all_nodes(node)) do
-    if tree.is_leaf(item.node) then
-      open_fill(state, M.node_rect(item.node), hl)
-    end
+  }
+  local win = state.floats[pane]
+  if win and vim.api.nvim_win_is_valid(win) then
+    vim.api.nvim_win_set_config(win, cfg)
+  else
+    cfg.style = "minimal"
+    cfg.noautocmd = true
+    win = vim.api.nvim_open_win(state.buffer, false, cfg)
+    state.floats[pane] = win
+    vim.wo[win].winblend = 50
+    vim.wo[win].fillchars = "eob: "
   end
+  vim.wo[win].winhighlight = "Normal:" .. hl .. ",NormalNC:" .. hl .. ",EndOfBuffer:" .. hl
 end
 
----@param state {floats: integer[]}
 ---@param node panedit.LiveNode
 function M.open_selection(state, node)
+  local highlights = {}
   if tree.is_leaf(node) then
-    open_node_fills(state, node, "PaneditFirstFill")
-    return
+    highlights[node.win] = "PaneditFirstFill"
+  else
+    for _, win in ipairs(tree.leaves(node.first)) do
+      highlights[win] = "PaneditFirstFill"
+    end
+    for _, win in ipairs(tree.leaves(node.second)) do
+      highlights[win] = "PaneditSecondFill"
+    end
   end
-
-  open_node_fills(state, node.first, "PaneditFirstFill")
-  open_node_fills(state, node.second, "PaneditSecondFill")
+  if not highlights[state.focus] then
+    state.focus = tree.first_win(node)
+  end
+  for pane, hl in pairs(highlights) do
+    show_pane(state, pane, hl)
+  end
+  vim.api.nvim_set_current_win(state.floats[state.focus])
+  for pane, win in pairs(state.floats) do
+    if not highlights[pane] then
+      if vim.api.nvim_win_is_valid(win) then
+        vim.api.nvim_win_close(win, true)
+      end
+      state.floats[pane] = nil
+    end
+  end
 end
 
 return M

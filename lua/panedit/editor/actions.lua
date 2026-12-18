@@ -19,7 +19,9 @@ function M.new(ctx)
     local core = require("panedit.core")
     local layout = tree.to_layout_node(node)
     local cur = cur_path or {}
+    vim.api.nvim_set_current_win(state.focus)
     core.apply({ root = layout, cur = cur })
+    state.focus = vim.api.nvim_get_current_win()
   end
 
   local actions = {}
@@ -44,7 +46,7 @@ function M.new(ctx)
         table.insert(state.selected_path, index)
         local win = tree.first_win(tree.node_at(window.get_tree(), state.selected_path))
         if vim.api.nvim_win_is_valid(win) then
-          vim.api.nvim_set_current_win(win)
+          state.focus = win
         end
       end
     end
@@ -56,14 +58,14 @@ function M.new(ctx)
       state.selected_path = path.sibling(state.selected_path)
       local win = tree.first_win(selected_node())
       if vim.api.nvim_win_is_valid(win) then
-        vim.api.nvim_set_current_win(win)
+        state.focus = win
       end
     end
     ctx.draw()
   end
 
   function actions.select_focus()
-    state.selected_path = tree.path_of_win(window.get_tree(), vim.api.nvim_get_current_win())
+    state.selected_path = tree.path_of_win(window.get_tree(), state.focus)
     ctx.draw()
   end
 
@@ -77,7 +79,7 @@ function M.new(ctx)
     local layout = window.get_tree()
     local swapped_node = { kind = n.kind, first = n.second, second = n.first }
     local new_layout = tree.replace_node_at_path(layout, state.selected_path, swapped_node)
-    local cur_path = tree.path_of_win(layout, vim.api.nvim_get_current_win())
+    local cur_path = tree.path_of_win(layout, state.focus)
     rebuild_layout(new_layout, cur_path)
 
     ctx.draw()
@@ -98,10 +100,10 @@ function M.new(ctx)
       second = n.second,
     }
     local new_layout = tree.replace_node_at_path(layout, state.selected_path, rotated_node)
-    local cur_path = tree.path_of_win(layout, vim.api.nvim_get_current_win())
+    local cur_path = tree.path_of_win(layout, state.focus)
     rebuild_layout(new_layout, cur_path)
 
-    state.selected_path = tree.path_of_win(window.get_tree(), vim.api.nvim_get_current_win())
+    state.selected_path = tree.path_of_win(window.get_tree(), state.focus)
     actions.select_parent()
   end
 
@@ -116,7 +118,7 @@ function M.new(ctx)
     local new_axis = n.kind == "row" and "col" or "row"
     local toggled_node = { kind = new_axis, first = n.first, second = n.second }
     local new_layout = tree.replace_node_at_path(layout, state.selected_path, toggled_node)
-    local cur_path = tree.path_of_win(layout, vim.api.nvim_get_current_win())
+    local cur_path = tree.path_of_win(layout, state.focus)
     rebuild_layout(new_layout, cur_path)
 
     ctx.draw()
@@ -130,41 +132,17 @@ function M.new(ctx)
       return
     end
 
-    local axis = n.kind
-    local amount = config.resize_step
-    local total1 = tree.total_size(n.first, axis)
-    local total2 = tree.total_size(n.second, axis)
-
-    if total1 == 0 or total2 == 0 then
-      return
+    -- The bottom-right leaf of the first child touches the shared divider.
+    local edge = n.first
+    while not tree.is_leaf(edge) do
+      edge = edge.second
     end
-
-    local new_total1
-    local new_total2
-    if index == 1 then
-      new_total1 = total1 + amount
-      new_total2 = total2 - amount
-      if new_total2 < 1 then
-        new_total2 = 1
-        new_total1 = total1 + total2 - 1
-      end
+    local step = index == 1 and config.resize_step or -config.resize_step
+    if n.kind == "row" then
+      vim.fn.win_move_separator(edge.win, step)
     else
-      new_total1 = total1 - amount
-      new_total2 = total2 + amount
-      if new_total1 < 1 then
-        new_total1 = 1
-        new_total2 = total1 + total2 - 1
-      end
+      vim.fn.win_move_statusline(edge.win, step)
     end
-
-    local resized_node = {
-      kind = n.kind,
-      first = tree.resize_total(n.first, axis, new_total1),
-      second = tree.resize_total(n.second, axis, new_total2),
-    }
-    local new_layout = tree.replace_node_at_path(layout, state.selected_path, resized_node)
-    local cur_path = tree.path_of_win(layout, vim.api.nvim_get_current_win())
-    rebuild_layout(new_layout, cur_path)
     ctx.draw()
   end
 
@@ -188,7 +166,8 @@ function M.new(ctx)
     else
       vim.cmd("new")
     end
-    state.selected_path = tree.path_of_win(window.get_tree(), vim.api.nvim_get_current_win())
+    state.focus = vim.api.nvim_get_current_win()
+    state.selected_path = tree.path_of_win(window.get_tree(), state.focus)
     ctx.draw()
   end
 
